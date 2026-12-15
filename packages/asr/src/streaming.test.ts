@@ -14,16 +14,24 @@ const module = {} as WebAssemblyModule
 function nativeFixture() {
   let ready = false
   let result: Record<string, unknown> = { text: '' }
-  const stream = {
-    handle: 1,
-    acceptWaveform: vi.fn((_rate: number, _samples: Float32Array) => { ready = true }),
-    setOption: vi.fn(),
-    inputFinished: vi.fn(),
-    free: vi.fn(),
+  function createStream() {
+    return {
+      handle: 1,
+      acceptWaveform: vi.fn((_rate: number, _samples: Float32Array) => { ready = true }),
+      setOption: vi.fn(),
+      inputFinished: vi.fn(),
+      free: vi.fn(),
+    }
   }
+  const stream = createStream()
+  /** The streams that the recognizer created, in order; the first one is `stream`. */
+  const streams: Array<typeof stream> = []
   const native = {
-    config: { featConfig: { sampleRate: 16000 } },
-    createStream: () => stream,
+    config: { featConfig: { sampleRate: 16000 }, rule2MinTrailingSilence: 0.8 },
+    createStream: vi.fn(() => {
+      streams.push(streams.length ? createStream() : stream)
+      return streams.at(-1)!
+    }),
     isReady: () => ready,
     decode: vi.fn(() => { ready = false }),
     getResult: () => result,
@@ -32,7 +40,7 @@ function nativeFixture() {
     free: vi.fn(),
   }
   vi.mocked(createOnlineRecognizer).mockReturnValue(native as unknown as ReturnType<typeof createOnlineRecognizer>)
-  return { native, stream, setText: (text: string) => {
+  return { native, stream, streams, setText: (text: string) => {
     result = { text }
   }, setResult: (next: Record<string, unknown>) => {
     result = next
@@ -144,5 +152,46 @@ it('reports the probability of each token when the result has ys_probs', async (
     { text: ' 你', time: 0.4, probability: expect.closeTo(0.9) },
     { text: ' 好', time: 0.6, probability: expect.closeTo(0.25) },
   ])
+  await session.dispose()
+})
+
+it('starts a new stream after a segment with words and feeds it the latest rule-2 seconds again', async () => {
+  const { native, stream, streams, setResult } = nativeFixture()
+  const session = await createStreamingRecognizer(module)
+  const audio = Float32Array.from({ length: 32000 }, (_, i) => i)
+  setResult({ text: 'first', tokens: [' fir', 'st'], timestamps: [0.4, 0.6], start_time: 0 })
+  native.isEndpoint.mockReturnValueOnce(true)
+  await session.accept(audio)
+  expect(native.reset).not.toHaveBeenCalled()
+  expect(stream.free).toHaveBeenCalledOnce()
+  // rule2MinTrailingSilence is 0.8 s: the new stream starts 1.2 s into the recording.
+  expect(streams[1]!.acceptWaveform).toHaveBeenCalledWith(16000, audio.subarray(19200))
+  setResult({ text: 'hello', tokens: [' hel', 'lo'], timestamps: [0.9, 1.0], start_time: 0 })
+  expect(await session.accept(new Float32Array(16000))).toBe('first hello')
+  expect(session.tokens()).toEqual([{ text: ' fir', time: 0.4 }, { text: 'st', time: 0.6 }, { text: ' hel', time: 2.1 }, { text: 'lo', time: 2.2 }])
+  expect(session.received()).toBe(48000)
+  await session.dispose()
+  expect(streams[1]!.free).toHaveBeenCalledOnce()
+})
+
+it('keeps the stream and resets it when the last word falls in the seconds a new stream would get again', async () => {
+  const { native, streams, setResult } = nativeFixture()
+  const session = await createStreamingRecognizer(module)
+  // A rule-3 endpoint inside speech: the last word is 0.2 s before the end of 2 s of audio.
+  setResult({ text: 'long', tokens: [' lo', 'ng'], timestamps: [0.4, 1.8], start_time: 0 })
+  native.isEndpoint.mockReturnValueOnce(true)
+  await session.accept(new Float32Array(32000))
+  expect(native.reset).toHaveBeenCalledOnce()
+  expect(streams).toHaveLength(1)
+  await session.dispose()
+})
+
+it('resets the stream after an empty segment', async () => {
+  const { native, streams } = nativeFixture()
+  const session = await createStreamingRecognizer(module)
+  native.isEndpoint.mockReturnValueOnce(true)
+  await session.accept(new Float32Array(32000))
+  expect(native.reset).toHaveBeenCalledOnce()
+  expect(streams).toHaveLength(1)
   await session.dispose()
 })

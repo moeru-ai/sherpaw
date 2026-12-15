@@ -30,14 +30,18 @@ export interface StreamingRecognizer {
 
 /**
  * Tokens of one result with times from the first accepted sample, and their probabilities when the result has
- * `ys_probs` (log probabilities) for every token. Results without timestamps give none.
+ * `ys_probs` (log probabilities) for every token. Results without timestamps give none. `origin` is the time of the
+ * stream's first sample.
  */
-function timedTokens(result: { tokens?: string[], timestamps?: number[], ys_probs?: number[], start_time?: number }): TimedToken[] {
+function timedTokens(result: { tokens?: string[], timestamps?: number[], ys_probs?: number[], start_time?: number }, origin: number): TimedToken[] {
   const { tokens = [], timestamps = [], ys_probs: logProbabilities = [], start_time: start = 0 } = result
   if (timestamps.length !== tokens.length)
     return []
   const scored = logProbabilities.length === tokens.length
-  return tokens.map((text, i) => scored ? { text, time: start + timestamps[i]!, probability: Math.exp(logProbabilities[i]!) } : { text, time: start + timestamps[i]! })
+  return tokens.map((text, i) => {
+    const time = origin + start + timestamps[i]!
+    return scored ? { text, time, probability: Math.exp(logProbabilities[i]!) } : { text, time }
+  })
 }
 
 /**
@@ -69,11 +73,48 @@ export async function createStreamingRecognizer(
   const completedTokens: TimedToken[] = []
   let partialTokens: TimedToken[] = []
   let received = 0
+  /** Seconds from the first accepted sample to the first sample of the current stream. */
+  let origin = 0
+  /** The latest `rule2MinTrailingSilence` seconds of accepted audio, for the stream after an endpoint. */
+  let recent = new Float32Array(0)
+  const keep = Math.round((native.config.rule2MinTrailingSilence ?? 1.2) * sampleRate)
   let text = ''
   let finished = false
   let failure: unknown
   let pending = Promise.resolve()
   let disposal: Promise<void> | undefined
+
+  function remember(samples: Float32Array) {
+    const next = new Float32Array(Math.min(keep, recent.length + samples.length))
+    const fromSamples = Math.min(samples.length, next.length)
+    next.set(recent.subarray(recent.length - (next.length - fromSamples)))
+    next.set(samples.subarray(samples.length - fromSamples), next.length - fromSamples)
+    recent = next
+  }
+
+  /**
+   * Starts the segment after an endpoint. sherpa-onnx `reset` keeps the encoder state, and after speech and a long
+   * silence or noise the 8-language zipformer2 then lost the next first clause (3 of 8 Japanese turns of a fake
+   * microphone file); a new stream after a segment with words starts from the initial state. The new
+   * stream gets the latest `rule2MinTrailingSilence` seconds again, because the old stream had not decoded all of them
+   * yet. After an endpoint of rule 2 these seconds hold no word of the ended segment. When they do (rule 3 ends a
+   * segment inside speech) or the words have no times, the stream is reset as before. After an empty segment (rule 1,
+   * which comes every few seconds of silence) the stream is reset too: new streams there decoded 34% more audio of the
+   * same file and did not lower the error rate.
+   */
+  function nextSegment(partial: string, last: TimedToken | undefined) {
+    const start = (received - recent.length) / sampleRate
+    const next = partial && last && last.time < start ? native.createStream() : undefined
+
+    if (!next?.handle) {
+      native.reset(stream)
+      return
+    }
+    stream.free()
+    stream = next
+    origin = start
+    stream.acceptWaveform(sampleRate, recent)
+  }
 
   function enqueue(action: () => Promise<string>) {
     if (disposal)
@@ -98,15 +139,16 @@ export async function createStreamingRecognizer(
     }
     const result = native.getResult(stream)
     const partial = result.text as string
-    partialTokens = timedTokens(result)
+    partialTokens = timedTokens(result, origin)
     text = [...completed, partial].filter(Boolean).join(' ')
     if (!finished && native.isEndpoint(stream)) {
       if (partial) {
         completed.push(partial)
         completedTokens.push(...partialTokens)
       }
+      const last = partialTokens.at(-1)
       partialTokens = []
-      native.reset(stream)
+      nextSegment(partial, last)
     }
     return text
   }
@@ -118,6 +160,7 @@ export async function createStreamingRecognizer(
         throw new Error('Input is already finished')
       stream.acceptWaveform(sampleRate, samples)
       received += samples.length
+      remember(samples)
       return drain()
     }),
     /** Triggering workflow: recording Stop -> family-specific final context -> final transcript. */
