@@ -41,7 +41,8 @@ jobs:
 
   build-test-publish:
     name: Build, test, and publish
-    runs-on: ubuntu-latest
+    # Playwright 1.57 cannot install Chromium on Ubuntu 26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
