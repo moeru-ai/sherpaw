@@ -7,7 +7,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sumimakito/sherpaw.git",
+    "url": "git+https://github.com/moeru-ai/sherpaw.git",
     "directory": "packages/asr"
   },
   "keywords": [],
