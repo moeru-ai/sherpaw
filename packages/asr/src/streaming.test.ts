@@ -134,3 +134,15 @@ it('keeps token times across endpoints and reports none without timestamps', asy
   expect(session.tokens()).toEqual([{ text: ' 你', time: 0.4 }, { text: ' 好', time: 0.6 }])
   await session.dispose()
 })
+
+it('reports the probability of each token when the result has ys_probs', async () => {
+  const { setResult } = nativeFixture()
+  const session = await createStreamingRecognizer(module)
+  setResult({ text: '你好', tokens: [' 你', ' 好'], timestamps: [0.4, 0.6], ys_probs: [Math.log(0.9), Math.log(0.25)], start_time: 0 })
+  await session.accept(new Float32Array(320))
+  expect(session.tokens()).toEqual([
+    { text: ' 你', time: 0.4, probability: expect.closeTo(0.9) },
+    { text: ' 好', time: 0.6, probability: expect.closeTo(0.25) },
+  ])
+  await session.dispose()
+})

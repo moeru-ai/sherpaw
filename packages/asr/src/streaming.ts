@@ -28,10 +28,16 @@ export interface StreamingRecognizer {
   dispose: () => Promise<void>
 }
 
-/** Tokens of one result with times from the first accepted sample. Results without timestamps give none. */
-function timedTokens(result: { tokens?: string[], timestamps?: number[], start_time?: number }): TimedToken[] {
-  const { tokens = [], timestamps = [], start_time: start = 0 } = result
-  return timestamps.length === tokens.length ? tokens.map((text, i) => ({ text, time: start + timestamps[i]! })) : []
+/**
+ * Tokens of one result with times from the first accepted sample, and their probabilities when the result has
+ * `ys_probs` (log probabilities) for every token. Results without timestamps give none.
+ */
+function timedTokens(result: { tokens?: string[], timestamps?: number[], ys_probs?: number[], start_time?: number }): TimedToken[] {
+  const { tokens = [], timestamps = [], ys_probs: logProbabilities = [], start_time: start = 0 } = result
+  if (timestamps.length !== tokens.length)
+    return []
+  const scored = logProbabilities.length === tokens.length
+  return tokens.map((text, i) => scored ? { text, time: start + timestamps[i]!, probability: Math.exp(logProbabilities[i]!) } : { text, time: start + timestamps[i]! })
 }
 
 /**
