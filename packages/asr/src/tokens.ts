@@ -7,6 +7,12 @@ export interface TimedToken {
    * after its speech. With X-ASR, the delay was 0.05-0.5 s. Other models can have a different delay.
    */
   time: number
+  /**
+   * Probability that the model gave the token when it emitted it (`ys_probs` of sherpa-onnx transducers, as a
+   * probability). Undefined for models that do not report it. Low values mark tokens that are likely wrong; a missed
+   * word has no token and no probability.
+   */
+  probability?: number
 }
 
 /** True for the code points that sherpa-onnx treats as CJK (`IsCJK` in text-utils.cc). */
