@@ -34,8 +34,12 @@ defineInvokeHandler(context, operation, async (request) => {
       throw new Error('Model is not loaded')
     if (request.kind === 'dispose')
       await recognizer.dispose()
+    else if (request.kind === 'accept')
+      text = await recognizer.accept(request.samples)
+    else if (request.kind === 'skip')
+      text = await recognizer.skip(request.count)
     else
-      text = request.kind === 'accept' ? await recognizer.accept(request.samples) : await recognizer.finish()
+      text = await recognizer.finish()
   }
   const tokens = recognizer?.tokens() ?? []
   const from = firstChange(tokens)

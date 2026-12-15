@@ -55,6 +55,8 @@ export async function createRecognizer(options: RecognizerOptions, report: (stat
       const copy = samples.slice()
       return send({ kind: 'accept', samples: copy }, [copy.buffer])
     },
+    /** Triggering workflow: speech gate closed -> adapter.skip -> the stream ends and the time axis moves on. */
+    skip: count => send({ kind: 'skip', count }),
     /** Triggering workflow: Stop -> adapter.finish -> trailing context and final text. */
     finish: () => send({ kind: 'finish' }),
     tokens: () => tokens,
