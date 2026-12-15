@@ -3,7 +3,7 @@ import type { WebAssemblyModule } from '@sherpaw/shared'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { createOnlineRecognizer, OnlineRecognizerTypes } from './asr'
-import { createStreamingRecognizer } from './streaming'
+import { createStreamingRecognizer, createStreamingSession } from './streaming'
 
 vi.mock('./asr', async original => ({
   ...await original<typeof import('./asr')>(),
@@ -236,4 +236,23 @@ it('skips without a stream or with an unused one, and finishes after a skip with
   expect(streams).toHaveLength(2)
   expect(streams[1]!.free).toHaveBeenCalledOnce()
   await expect(session.skip(1)).rejects.toThrow('disposed')
+})
+
+it('runs a session on a recognizer of another binding and leaves it to the caller when no stream can be made', async () => {
+  const { native, stream, setText } = nativeFixture()
+  const release = vi.fn(async () => {})
+  const session = createStreamingSession(native, { release })
+  setText('native words')
+  expect(await session.accept(new Float32Array(320))).toBe('native words')
+  expect(await session.finish()).toBe('native words')
+  await session.dispose()
+  expect(stream.free).toHaveBeenCalledOnce()
+  expect(native.free).toHaveBeenCalledOnce()
+  expect(release).toHaveBeenCalledOnce()
+  expect(createOnlineRecognizer).not.toHaveBeenCalled()
+
+  const failing = nativeFixture()
+  failing.stream.handle = 0
+  expect(() => createStreamingSession(failing.native)).toThrow('Failed to create the online stream')
+  expect(failing.native.free).not.toHaveBeenCalled()
 })

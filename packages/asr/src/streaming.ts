@@ -37,12 +37,55 @@ export interface StreamingRecognizer {
   dispose: () => Promise<void>
 }
 
+/** A sherpa-onnx online result as `getResult` parses it from the result JSON. */
+export interface SessionResult {
+  text: string
+  tokens?: string[]
+  timestamps?: number[]
+  ys_probs?: number[]
+  start_time?: number
+}
+
+/**
+ * The calls of a sherpa-onnx online stream that a session makes. The WASM `OnlineStream` has them; another binding,
+ * such as sherpa-onnx-node, can be adapted to them.
+ */
+export interface SessionStream {
+  /** Empty when the binding could not create the stream. */
+  readonly handle: unknown
+  acceptWaveform: (sampleRate: number, samples: Float32Array) => void
+  inputFinished: () => void
+  setOption: (key: string, value: string) => void
+  free: () => void
+}
+
+/** The calls of a sherpa-onnx online recognizer that a session makes, as the WASM `OnlineRecognizer` has them. */
+export interface SessionRecognizer<Stream extends SessionStream = SessionStream> {
+  readonly config: Pick<OnlineRecognizerConfig, 'featConfig' | 'rule2MinTrailingSilence'>
+  createStream: () => Stream
+  isReady: (stream: Stream) => boolean
+  decode: (stream: Stream) => void
+  isEndpoint: (stream: Stream) => boolean
+  reset: (stream: Stream) => void
+  getResult: (stream: Stream) => SessionResult
+  free: () => void
+}
+
+export interface SessionOptions<Stream extends SessionStream> {
+  /** The model family. Paraformer ends its input with a final flag instead of silence. */
+  type?: OnlineRecognizerType
+  /** Decodes one step in place of the recognizer's `decode`, such as on WebGPU. */
+  decode?: (stream: Stream) => Promise<void>
+  /** Runs at `dispose` after the recognizer is freed. */
+  release?: () => Promise<void>
+}
+
 /**
  * Tokens of one result with times from the first accepted sample, and their probabilities when the result has
  * `ys_probs` (log probabilities) for every token. Results without timestamps give none. `origin` is the time of the
  * stream's first sample.
  */
-function timedTokens(result: { tokens?: string[], timestamps?: number[], ys_probs?: number[], start_time?: number }, origin: number): TimedToken[] {
+function timedTokens(result: SessionResult, origin: number): TimedToken[] {
   const { tokens = [], timestamps = [], ys_probs: logProbabilities = [], start_time: start = 0 } = result
   if (timestamps.length !== tokens.length)
     return []
@@ -64,20 +107,34 @@ export async function createStreamingRecognizer(
   backend?: StreamingBackend,
 ): Promise<StreamingRecognizer> {
   let recognizer: OnlineRecognizer | undefined
-  /** The current stream; none after `skip` until the next `accept`. */
-  let stream: OnlineStream | undefined
   try {
     recognizer = createOnlineRecognizer(module, config)
-    stream = recognizer.createStream()
-    if (!stream.handle)
-      throw new Error('Failed to create the online stream')
+    const native = recognizer
+    return createStreamingSession<OnlineStream>(native, {
+      type: config?.type,
+      decode: backend && (stream => backend.decode(native, stream)),
+      release: backend && (() => backend.dispose()),
+    })
   }
   catch (error) {
     recognizer?.free()
     await backend?.dispose()
     throw error
   }
-  const native = recognizer
+}
+
+/**
+ * One recording on a recognizer of any sherpa-onnx binding, with the segment rules of `createStreamingRecognizer`.
+ * The session owns `native` and frees it at `dispose`; when this function throws, the caller still owns it.
+ */
+export function createStreamingSession<Stream extends SessionStream>(
+  native: SessionRecognizer<Stream>,
+  options: SessionOptions<Stream> = {},
+): StreamingRecognizer {
+  /** The current stream; none after `skip` until the next `accept`. */
+  let stream: Stream | undefined = native.createStream()
+  if (!stream.handle)
+    throw new Error('Failed to create the online stream')
   const sampleRate = native.config.featConfig?.sampleRate ?? 16000
   const completed: string[] = []
   const completedTokens: TimedToken[] = []
@@ -116,7 +173,7 @@ export async function createStreamingRecognizer(
    * which comes every few seconds of silence) the stream is reset too: new streams there decoded 34% more audio of the
    * same file and did not lower the error rate.
    */
-  function nextSegment(active: OnlineStream, ended: string, last: TimedToken | undefined) {
+  function nextSegment(active: Stream, ended: string, last: TimedToken | undefined) {
     const start = (received - recent.length) / sampleRate
     const next = ended && last && last.time < start ? native.createStream() : undefined
 
@@ -155,15 +212,15 @@ export async function createStreamingRecognizer(
   }
 
   /** Decodes what `active` can decode. `endpoints`: whether an endpoint ends the segment. */
-  async function drain(active: OnlineStream, endpoints: boolean) {
+  async function drain(active: Stream, endpoints: boolean) {
     while (native.isReady(active)) {
-      if (backend)
-        await backend.decode(native, active)
+      if (options.decode)
+        await options.decode(active)
       else
         native.decode(active)
     }
     const result = native.getResult(active)
-    partial = result.text as string
+    partial = result.text
     partialTokens = timedTokens(result, origin)
     text = [...completed, partial].filter(Boolean).join(' ')
     if (endpoints && native.isEndpoint(active)) {
@@ -176,8 +233,8 @@ export async function createStreamingRecognizer(
   }
 
   /** Ends the input of `active`: Paraformer's final flag, or `seconds` of silence for the other families. */
-  function endInput(active: OnlineStream, seconds: number) {
-    const silence = config?.type === OnlineRecognizerTypes.Paraformer ? 0 : Math.round(seconds * sampleRate)
+  function endInput(active: Stream, seconds: number) {
+    const silence = options.type === OnlineRecognizerTypes.Paraformer ? 0 : Math.round(seconds * sampleRate)
     if (silence)
       active.acceptWaveform(sampleRate, new Float32Array(silence))
     else
@@ -187,7 +244,7 @@ export async function createStreamingRecognizer(
   }
 
   return {
-    /** Triggering workflow: audio input -> OnlineStream.acceptWaveform -> decode and endpoint accumulation. */
+    /** Triggering workflow: audio input -> acceptWaveform -> decode and endpoint accumulation. */
     accept: samples => enqueue(async () => {
       if (finished)
         throw new Error('Input is already finished')
@@ -243,7 +300,7 @@ export async function createStreamingRecognizer(
           native.free()
         }
         finally {
-          await backend?.dispose()
+          await options.release?.()
         }
       })
       return disposal
