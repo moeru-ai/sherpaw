@@ -12,6 +12,7 @@ export default defineConfig(() => {
         'packages/speaker-diarization/vitest.node.config.ts',
         'packages/speaker-identification',
         'packages/vad',
+        'packages/vad/vitest.node.config.ts',
         'packages/vad-asr',
         'packages/vitest-plugin-fakemic',
         'packages/xsai-transcription',

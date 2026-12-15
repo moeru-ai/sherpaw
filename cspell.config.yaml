@@ -19,6 +19,7 @@ dictionaryDefinitions: []
 dictionaries: []
 words:
   - asyncify
+  - CMVN
   - COPYONLY
   - csukuangfj
   - DBUILD
@@ -26,12 +27,19 @@ words:
   - DFETCHCONTENT
   - DSHERPAW
   - eigen
+  - firered
+  - FSMN
+  - fsmns
+  - Hann
   - hclust
   - kaldi
+  - Kaldifeat
   - kaldifst
   - kissfft
+  - lookback
   - networkidle
   - openfst
+  - probs
   - protobufjs
   - quantizer
   - sentencepiece
