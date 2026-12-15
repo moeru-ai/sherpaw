@@ -48,7 +48,7 @@ export async function loadRecognizer(options: RecognizerOptions, report: (messag
       type: paraformer ? OnlineRecognizerTypes.Paraformer : OnlineRecognizerTypes.Transducer,
       featConfig: { sampleRate: 16000, featureDim: model?.featureDim ?? 80 },
       modelConfig: { provider: 'cpu', numThreads: 1, debug: 0, modelingUnit: paraformer ? 'cjkchar' : '' },
-      enableEndpoint: paraformer ? 0 : 1,
+      enableEndpoint: paraformer || options.endpoints === false ? 0 : 1,
       rule2MinTrailingSilence: 0.8,
     }, execution)
     report(`Ready · ${label} · ${gpuApi ? 'WebGPU' : 'CPU / WASM'} · streaming`)

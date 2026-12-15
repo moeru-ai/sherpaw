@@ -7,6 +7,8 @@ export type AsrBackend = 'cpu' | 'webgpu' | 'webgpu-decoder' | 'webgpu-fp32' | '
 export interface RecognizerOptions {
   modelId: string
   backend: AsrBackend
+  /** Whether endpoints end segments (default true). A caller that skips audio between speech turns them off. */
+  endpoints?: boolean
 }
 
 export type Recognizer = StreamingRecognizer
@@ -14,6 +16,7 @@ export type Recognizer = StreamingRecognizer
 export type RecognizerRequest
   = | { kind: 'load', options: RecognizerOptions }
     | { kind: 'accept', samples: Float32Array }
+    | { kind: 'skip', count: number }
     | { kind: 'finish' | 'dispose' }
 
 /**
