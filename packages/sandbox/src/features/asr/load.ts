@@ -50,6 +50,7 @@ export async function loadRecognizer(options: RecognizerOptions, report: (messag
       modelConfig: { provider: 'cpu', numThreads: 1, debug: 0, modelingUnit: paraformer ? 'cjkchar' : '' },
       enableEndpoint: paraformer || options.endpoints === false ? 0 : 1,
       rule2MinTrailingSilence: 0.8,
+      restart: model?.restart === 'new-stream' ? 'new-stream' : 'reset',
     }, execution)
     report(`Ready · ${label} · ${gpuApi ? 'WebGPU' : 'CPU / WASM'} · streaming`)
     return session

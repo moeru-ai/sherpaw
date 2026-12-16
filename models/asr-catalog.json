@@ -71,6 +71,7 @@
       "label": "Zipformer 2025 \u00b7 ar/en/id/ja/ru/th/vi/zh \u00b7 int8",
       "family": "transducer",
       "featureDim": 80,
+      "restart": "new-stream",
       "directory": "sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10",
       "archive": {
         "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10.tar.bz2",
