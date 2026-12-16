@@ -155,9 +155,22 @@ it('reports the probability of each token when the result has ys_probs', async (
   await session.dispose()
 })
 
-it('starts a new stream after a segment with words and feeds it the latest rule-2 seconds again', async () => {
+it('resets the stream after a segment with words by default, so that the next words keep the encoder state', async () => {
   const { native, stream, streams, setResult } = nativeFixture()
   const session = await createStreamingRecognizer(module)
+  setResult({ text: 'first', tokens: [' fir', 'st'], timestamps: [0.4, 0.6], start_time: 0 })
+  native.isEndpoint.mockReturnValueOnce(true)
+  await session.accept(new Float32Array(32000))
+  expect(native.reset).toHaveBeenCalledOnce()
+  expect(native.reset).toHaveBeenCalledWith(stream)
+  expect(stream.free).not.toHaveBeenCalled()
+  expect(streams).toHaveLength(1)
+  await session.dispose()
+})
+
+it('with restart new-stream, starts a new stream after a segment with words and feeds it the latest rule-2 seconds again', async () => {
+  const { native, stream, streams, setResult } = nativeFixture()
+  const session = await createStreamingRecognizer(module, { restart: 'new-stream' })
   const audio = Float32Array.from({ length: 32000 }, (_, i) => i)
   setResult({ text: 'first', tokens: [' fir', 'st'], timestamps: [0.4, 0.6], start_time: 0 })
   native.isEndpoint.mockReturnValueOnce(true)
@@ -174,9 +187,9 @@ it('starts a new stream after a segment with words and feeds it the latest rule-
   expect(streams[1]!.free).toHaveBeenCalledOnce()
 })
 
-it('keeps the stream and resets it when the last word falls in the seconds a new stream would get again', async () => {
+it('with restart new-stream, keeps the stream and resets it when the last word falls in the seconds a new stream would get again', async () => {
   const { native, streams, setResult } = nativeFixture()
-  const session = await createStreamingRecognizer(module)
+  const session = await createStreamingRecognizer(module, { restart: 'new-stream' })
   // A rule-3 endpoint inside speech: the last word is 0.2 s before the end of 2 s of audio.
   setResult({ text: 'long', tokens: [' lo', 'ng'], timestamps: [0.4, 1.8], start_time: 0 })
   native.isEndpoint.mockReturnValueOnce(true)
@@ -186,9 +199,9 @@ it('keeps the stream and resets it when the last word falls in the seconds a new
   await session.dispose()
 })
 
-it('resets the stream after an empty segment', async () => {
+it('with restart new-stream, resets the stream after an empty segment', async () => {
   const { native, streams } = nativeFixture()
-  const session = await createStreamingRecognizer(module)
+  const session = await createStreamingRecognizer(module, { restart: 'new-stream' })
   native.isEndpoint.mockReturnValueOnce(true)
   await session.accept(new Float32Array(32000))
   expect(native.reset).toHaveBeenCalledOnce()
